@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Il volo di Francesco</title>
+<meta name="claude:search" content="Gioco 3D ambientato in un presepe francescano ricostruito come gaussian splat. Si gira intorno alla scena col mouse e un piccolo San Francesco disegnato a linee di corda, che fa piroette, vola a otto e segue lo sguardo per benedire sei rondini; con un doppio clic vola veloce verso asinello, bue e pecore che passano, e l'asinello toccato diventa un unicorno alato che volano sopra la grotta. Scena fotografica navigabile con figure animate, contatore, tempo e stella finale. Presepe interattivo, nativity scene game, splat viewer.">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#fff7e6;--gold:#f2c14e;--shade:rgba(24,16,8,.62);--line:rgba(242,193,78,.45)}
+html,body{margin:0;height:100%;background:#120d08;color:var(--ink);overflow:hidden;
+  font-family:"Cormorant Garamond",Georgia,"Times New Roman",serif;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+button{font:inherit;color:inherit;cursor:pointer}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<style>
+#hud{position:fixed;left:0;right:0;top:0;display:flex;gap:10px;align-items:center;justify-content:space-between;
+  padding:12px 14px;pointer-events:none;font-size:19px;flex-wrap:wrap;font-weight:700;text-shadow:0 1px 6px #000}
+#hud .pill{background:var(--shade);border:1px solid var(--line);border-radius:999px;padding:6px 16px;backdrop-filter:blur(6px);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+#hud .pill b{color:var(--gold)}
+#hud .tools{display:flex;gap:8px;pointer-events:auto}
+#hud .tools button{background:var(--shade);border:1px solid var(--line);border-radius:999px;min-width:44px;height:44px;padding:0 14px;font-size:18px;font-weight:700}
+#hud .tools button:hover{background:rgba(60,40,16,.8)}
+#hint{position:fixed;left:0;right:0;bottom:16px;text-align:center;font-size:18px;font-style:italic;pointer-events:none;
+  text-shadow:0 1px 6px #000;opacity:.9;transition:opacity 1.2s;padding:0 16px}
+</style>
+<div id="hud" hidden>
+  <div class="pill">Rondini <b id="count">0</b> / <span id="total">6</span> · Animali <b id="ani">0</b> · Unicorni <b id="uni">0</b></div>
+  <div class="pill" id="time">0:00</div>
+  <div class="tools">
+    <button id="mute" aria-label="Suono acceso" title="Suono">♪</button>
+    <button id="again" title="Ricomincia">Ricomincia</button>
+  </div>
+</div>
+<div id="hint" hidden>Trascina per girare · rotella per avvicinarti · doppio clic: Francesco vola lì veloce</div>
+
+<style>
+.veil{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;
+  background:radial-gradient(ellipse at center,rgba(18,13,8,.55),rgba(18,13,8,.9));transition:opacity .6s}
+.veil[hidden]{display:none}
+.card{max-width:520px;text-align:center;background:var(--shade);border:1px solid var(--line);border-radius:18px;
+  padding:28px 30px 26px;backdrop-filter:blur(8px);box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.card h1{margin:0 0 4px;font-size:44px;line-height:1.05;color:var(--gold);font-weight:700}
+.card .sub{font-style:italic;font-size:20px;opacity:.9;margin:0 0 16px}
+.card p{font-size:20px;line-height:1.35;margin:10px 0}
+.card .go{margin-top:14px;background:var(--gold);color:#2a1a08;border:0;border-radius:999px;padding:12px 34px;font-size:22px;font-weight:700}
+.card .go:disabled{opacity:.45;cursor:default}
+.bar{height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden;margin:18px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+#loadmsg{font-size:17px;opacity:.85;min-height:1.3em}
+.tau{font-size:54px;line-height:1;color:var(--gold);margin-bottom:4px}
+</style>
+<div class="veil" id="start">
+  <div class="card">
+    <div class="tau">T</div>
+    <h1>Il volo di Francesco</h1>
+    <p class="sub">un gioco dentro il presepe</p>
+    <p>Sei rondini volano sopra la grotta. Trascina per girare intorno al presepe: Francesco segue il tuo sguardo, senza fretta. Portalo vicino a ogni rondine per benedirla: le rondini benedette vanno a fare corona sopra il Bambino. Ogni tanto passano un asinello, il bue e qualche pecora: con un doppio clic Francesco vola veloce in quel punto per raggiungerli. E se tocca l'asinello…</p>
+    <div class="bar"><i id="barfill"></i></div>
+    <div id="loadmsg">Carico il presepe…</div>
+    <button class="go" id="go" disabled>Inizia</button>
+  </div>
+</div>
+<div class="veil" id="end" hidden>
+  <div class="card">
+    <div class="tau">T</div>
+    <h1>Pace e bene!</h1>
+    <p class="sub">tutte le rondini sono attorno alla grotta</p>
+    <p>Tempo: <b id="endtime"></b><span id="best"></span></p>
+    <button class="go" id="replay">Gioca ancora</button>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/postprocessing/Pass.js":"./vendor/Pass.js","@sparkjsdev/spark":"./vendor/spark.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { SplatMesh, SparkRenderer } from '@sparkjsdev/spark';
+
+const $ = id => document.getElementById(id);
+const TOTAL = 6;
+const reduceMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ---------- renderer, scene, camera ---------- */
+const canvas = $('c');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); }
+catch (e) { $('loadmsg').textContent = 'Questo browser non riesce ad avviare la grafica 3D (WebGL2).'; throw e; }
+let pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+renderer.setPixelRatio(pixelRatio);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x120d08);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.05, 100);
+const spark = new SparkRenderer({ renderer });
+scene.add(spark);
+scene.add(new THREE.HemisphereLight(0xfff2d8, 0x6b5a48, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1.5, 4, 3); scene.add(sun);
+
+/* The scan is turned so that the table sits at the origin: x runs along the table,
+   z comes out toward the viewer, y is up with the floor at 0. */
+const SCAN = { cx: 5.75, cz: 4.15, floor: 0.25, ang: Math.atan2(-0.78, 0.62) };
+const world = new THREE.Group();
+world.rotation.y = SCAN.ang;
+world.position.copy(new THREE.Vector3(-SCAN.cx, -SCAN.floor, -SCAN.cz).applyAxisAngle(new THREE.Vector3(0, 1, 0), SCAN.ang));
+world.position.y = -SCAN.floor;
+scene.add(world);
+
+const GROTTO = new THREE.Vector3(1.0, 2.36, -0.15);   // ring of blessed swallows turns here
+const LOOK = new THREE.Vector3(0.3, 1.62, 0);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const hHalf = Math.tan(THREE.MathUtils.degToRad(40));           // keep ~80° across on narrow screens
+  camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(hHalf / camera.aspect)), 52, 88);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- glow texture shared by halo, sparkles, star ---------- */
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,236,170,.8)');
+  r.addColorStop(.6, 'rgba(255,200,90,.22)'); r.addColorStop(1, 'rgba(255,190,60,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const GLOW = glowTexture();
+const glowSprite = (size, opacity = 1) => {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity }));
+  s.scale.setScalar(size); s.renderOrder = 10; return s;
+};
+
+/* ---------- rope drawing: every figure is a few lengths of thin rope with a dark edge ---------- */
+function ropeTexture() {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+  const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 32, 32);
+  g.strokeStyle = '#b9ad90'; g.lineWidth = 5;
+  for (let i = -32; i < 64; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 32, 32); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const ROPE = ropeTexture();
+const EDGE = new THREE.MeshBasicMaterial({ color: 0x1c130a, side: THREE.BackSide });
+const CREAM = 0xf6efdc, GOLD = 0xf2b736;
+// a rope laid along 2D points; the wider dark tube seen from inside gives it an outline, so the middle stays see-through
+function rope(pts, parent, r = 0.016, color = CREAM, tension = 0.5, closed = false) {
+  const curve = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0], p[1], 0)), closed, 'catmullrom', tension);
+  const len = curve.getLength(), seg = Math.max(6, Math.ceil(len * 70));
+  const map = ROPE.clone(); map.repeat.set(Math.max(1, Math.round(len / (r * 5))), 1); map.needsUpdate = true;
+  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r, 6, closed), new THREE.MeshBasicMaterial({ color, map }));
+  m.add(new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r * 1.7, 6, closed), EDGE));
+  parent.add(m); return m;
+}
+const ring = (cx, cy, r, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => { const a = a0 + (a1 - a0) * i / n; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; });
+
+/* ---------- San Francesco ---------- */
+function buildFrancesco() {
+  const g = new THREE.Group();
+  const mir = pts => pts.map(p => [-p[0], p[1]]);
+  // tunic
+  const side = [[0.13, 0.225], [0.143, 0.05], [0.15, -0.1], [0.175, -0.35], [0.2, -0.6]];
+  rope(side, g); rope(mir(side), g);
+  rope([[-0.2, -0.6], [-0.1, -0.615], [0, -0.62], [0.1, -0.615], [0.2, -0.6]], g);
+  rope([[-0.075, 0.27], [0, 0.17], [0.075, 0.27]], g, 0.014, CREAM, 0);       // hood
+  rope([[-0.155, -0.09], [0.155, -0.09]], g, 0.014);                          // belt
+  for (const sx of [-1, 1]) rope([[sx * 0.1, -0.612], [sx * 0.07, -0.65], [sx * 0.035, -0.62]], g, 0.012);   // feet
+  rope([[0, 0.11], [0, 0.01]], g, 0.011, GOLD); rope([[-0.04, 0.11], [0.04, 0.11]], g, 0.011, GOLD);          // Tau
+  // head and halo
+  rope(ring(0, 0.36, 0.075, 0, Math.PI * 2 * 23 / 24, 23), g, 0.016, CREAM, 0.5, true);
+  const halo = rope(ring(0, 0.36, 0.128, -0.9, Math.PI + 0.55, 30), g, 0.009, GOLD);
+  // long arms lifted to the sides, with a deep hanging sleeve and a small three-stroke hand
+  const arms = [];
+  const upper = [[0.075, 0.27], [0.2, 0.235], [0.34, 0.255], [0.47, 0.335]];
+  const lower = [[0.146, 0.0], [0.2, 0.1], [0.33, 0.215], [0.485, 0.29]];
+  for (const s of [-1, 1]) {
+    const piv = new THREE.Group(); piv.position.set(s * 0.1, 0.2, 0); g.add(piv);
+    const loc = pts => pts.map(p => [s * p[0] - s * 0.1, p[1] - 0.2]);
+    rope(loc(upper), piv); rope(loc(lower), piv);
+    rope(loc([[0.47, 0.335], [0.485, 0.29]]), piv, 0.012);
+    for (const a of [0.45, 0.95, 1.45]) rope(loc([[0.482, 0.318], [0.482 + Math.cos(a) * 0.075, 0.318 + Math.sin(a) * 0.075]]), piv, 0.0085);
+    arms.push({ p: piv, s });
+  }
+  // the cord with its three knots
+  const cord = new THREE.Group(); cord.position.set(0.075, -0.09, 0.004); g.add(cord);
+  rope([[0, 0], [0.004, -0.15], [0, -0.3]], cord, 0.008, GOLD);
+  const knotM = new THREE.MeshBasicMaterial({ color: GOLD });
+  for (const y of [-0.11, -0.2, -0.29]) { const k = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), knotM); k.position.set(0.002, y, 0); cord.add(k); }
+  g.userData = { arms, cord, halo };
+  return g;
+}
+const frate = new THREE.Group();            // drifts after the view
+const frateBody = buildFrancesco();         // leans and spins inside it
+frate.add(frateBody); frate.scale.setScalar(0.2); scene.add(frate);
+
+/* ---------- the animals that pass by: donkey, ox and sheep, all drawn in rope facing +x ---------- */
+function buildAnimal(type) {
+  const g = new THREE.Group(), coat = [];
+  const COLOR = { donkey: 0xc9bda8, ox: 0xdcb98a, sheep: 0xffffff }[type];
+  const R = (pts, parent, r, color = COLOR, tension = 0.5, closed = false) => { const m = rope(pts, parent, r, color, tension, closed); if (color === COLOR) coat.push(m.material); return m; };
+  const dot = (x, y, r, color, parent) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color })); m.position.set(x, y, 0); parent.add(m); return m; };
+  const neck = new THREE.Group(), tail = new THREE.Group(), ears = new THREE.Group(), horn = new THREE.Group(), legs = [], wings = [];
+  const addLegs = (spec, len, r) => { for (const [x, y, front, ph] of spec) {
+    const hip = new THREE.Group(); hip.position.set(x, y, 0); g.add(hip);
+    R([[0, 0], [0.02, -len * 0.5], [-0.005, -len]], hip, r); dot(-0.005, -len - 0.02, r * 1.8, 0x2a1d10, hip);
+    legs.push({ hip, front, ph });
+  } };
+  g.add(neck, tail);
+  if (type === 'donkey') {
+    R([[-0.42, 0.02], [-0.3, 0.14], [0, 0.15], [0.26, 0.13], [0.36, 0.0], [0.26, -0.13], [0, -0.15], [-0.3, -0.13]], g, 0.016, COLOR, 0.5, true);
+    neck.position.set(0.28, 0.06, 0);
+    R([[-0.06, 0.07], [0.06, 0.2], [0.12, 0.3]], neck, 0.015); R([[0.06, -0.1], [0.12, 0.04], [0.2, 0.14]], neck, 0.015);
+    R([[0.12, 0.3], [0.2, 0.33], [0.36, 0.22], [0.4, 0.15], [0.35, 0.115], [0.2, 0.14]], neck, 0.015);
+    ears.position.set(0.14, 0.31, 0); neck.add(ears);
+    R([[0, 0], [-0.06, 0.1], [-0.05, 0.22], [0.0, 0.1], [0.02, 0.01]], ears, 0.011); R([[0.04, 0.01], [0.05, 0.12], [0.09, 0.22], [0.1, 0.1], [0.07, 0.0]], ears, 0.011);
+    dot(0.25, 0.245, 0.016, 0x1c130a, neck);
+    horn.position.set(0.22, 0.315, 0); neck.add(horn);
+    rope([[0, 0], [0.09, 0.115], [0.17, 0.24]], horn, 0.011, GOLD); rope([[0.035, 0.0], [0.11, 0.105], [0.17, 0.24]], horn, 0.009, GOLD);
+    tail.position.set(-0.42, 0.04, 0);
+    R([[0, 0], [-0.1, -0.03], [-0.17, -0.14]], tail, 0.012); for (const a of [-0.5, 0, 0.5]) R([[-0.17, -0.14], [-0.19 + Math.sin(a) * 0.06, -0.22]], tail, 0.008);
+    addLegs([[0.25, -0.1, 1, 0], [0.16, -0.12, 1, 0.5], [-0.27, -0.1, 0, 0.25], [-0.36, -0.07, 0, 0.75]], 0.31, 0.013);
+    for (const sgn of [-1, 1]) {
+      const w = new THREE.Group(); w.position.set(-0.02, 0.13, sgn * 0.02); g.add(w);
+      const tips = [[-0.06, 0.48], [-0.2, 0.44], [-0.32, 0.35], [-0.4, 0.23], [-0.42, 0.1]];
+      tips.forEach((t, i) => rope([[0.06 - i * 0.03, 0], [t[0] * 0.45 + 0.03, t[1] * 0.6], t], w, 0.01, 0xffffff));
+      rope([[0.06, 0], [0.03, 0.3], ...tips], w, 0.012, 0xffffff);
+      wings.push({ w, sgn });
+    }
+  } else if (type === 'ox') {
+    // deep chest, low heavy head, two horns curving forward
+    R([[-0.5, 0.04], [-0.38, 0.2], [-0.05, 0.19], [0.22, 0.24], [0.42, 0.1], [0.4, -0.1], [0.2, -0.2], [-0.1, -0.17], [-0.4, -0.15]], g, 0.019, COLOR, 0.5, true);
+    neck.position.set(0.38, 0.06, 0);
+    R([[0.0, 0.1], [0.1, 0.12], [0.16, 0.1]], neck, 0.017); R([[0.0, -0.14], [0.08, -0.1], [0.14, -0.08]], neck, 0.017);
+    R([[0.16, 0.1], [0.3, 0.08], [0.38, -0.04], [0.36, -0.13], [0.26, -0.15], [0.14, -0.08]], neck, 0.017);
+    R([[0.17, 0.11], [0.2, 0.22], [0.3, 0.27]], neck, 0.012, 0xfff4dc); R([[0.22, 0.1], [0.28, 0.19], [0.38, 0.22]], neck, 0.012, 0xfff4dc);
+    ears.position.set(0.15, 0.09, 0); neck.add(ears); R([[0, 0], [-0.09, 0.04], [-0.1, -0.01], [-0.01, -0.03]], ears, 0.01);
+    dot(0.27, 0.02, 0.017, 0x1c130a, neck); dot(0.365, -0.09, 0.011, 0x1c130a, neck);
+    tail.position.set(-0.5, 0.06, 0);
+    R([[0, 0], [-0.07, -0.08], [-0.08, -0.26]], tail, 0.011); for (const a of [-0.5, 0.5]) R([[-0.08, -0.26], [-0.08 + a * 0.06, -0.34]], tail, 0.008);
+    addLegs([[0.3, -0.15, 1, 0], [0.2, -0.17, 1, 0.5], [-0.3, -0.14, 0, 0.5], [-0.4, -0.12, 0, 0]], 0.27, 0.016);
+  } else {
+    // a woolly cloud on four short legs
+    const wool = Array.from({ length: 40 }, (_, i) => { const a = i / 40 * Math.PI * 2, k = 1 + 0.13 * Math.cos(a * 10); return [Math.cos(a) * 0.3 * k, Math.sin(a) * 0.19 * k]; });
+    R(wool, g, 0.014, COLOR, 0.5, true);
+    neck.position.set(0.27, 0.07, 0);
+    R([[0.0, 0.08], [0.08, 0.13], [0.19, 0.07], [0.21, 0.0], [0.15, -0.04], [0.03, -0.02]], neck, 0.013, 0xd8cbb5, 0.5, true);
+    ears.position.set(0.04, 0.1, 0); neck.add(ears); R([[0, 0], [-0.08, 0.0], [-0.09, -0.05]], ears, 0.01, 0xd8cbb5);
+    dot(0.13, 0.06, 0.013, 0x1c130a, neck);
+    tail.position.set(-0.31, 0.03, 0); R([[0, 0], [-0.06, 0.0], [-0.07, -0.06]], tail, 0.012);
+    addLegs([[0.17, -0.15, 1, 0], [0.1, -0.17, 1, 0.5], [-0.12, -0.17, 0, 0.25], [-0.2, -0.15, 0, 0.75]], 0.16, 0.011);
+  }
+  const glow = glowSprite(1.1, 0); g.add(glow);
+  g.userData = { coat, COLOR, neck, ears, horn, tail, legs, wings, glow };
+  return g;
+}
+const GAIT = { donkey: { speed: 1.05, rate: 12.5, swing: 0.75, hop: 0.05, scale: 0.34 }, ox: { speed: 0.6, rate: 7, swing: 0.42, hop: 0.02, scale: 0.42 }, sheep: { speed: 0.8, rate: 11, swing: 0.55, hop: 0.06, scale: 0.27 } };
+const animals = ['donkey', 'ox', 'sheep', 'sheep', 'sheep'].map(type => {
+  const a = { type, gait: GAIT[type], mesh: buildAnimal(type), active: false, uni: -1, caught: -1, s: 0, phase: 0, dy: 0, origin: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), pos: new THREE.Vector3() };
+  a.mesh.scale.setScalar(a.gait.scale); a.mesh.visible = false; scene.add(a.mesh); return a;
+});
+const donkey = animals[0];
+let nextPassage = 8, passageCount = 0;
+const basisX = new THREE.Vector3(), basisZ = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+function startAnimal(a, origin, dir, s, dy) {
+  const ud = a.mesh.userData;
+  a.origin.copy(origin); a.dir.copy(dir); a.s = s; a.dy = dy; a.uni = -1; a.caught = -1; a.active = true; a.mesh.visible = true; a.mesh.scale.setScalar(a.gait.scale);
+  ud.coat.forEach(m => m.color.setHex(ud.COLOR)); ud.horn.scale.setScalar(0.001); ud.wings.forEach(({ w }) => w.scale.setScalar(0.001));
+  ud.ears.scale.setScalar(1); ud.glow.material.opacity = 0;
+}
+function spawnPassage(kind) {
+  // the path crosses the screen and passes near Francesco, sometimes a little above, below or beyond him
+  camera.getWorldDirection(basisZ); tmpB.crossVectors(basisZ, UP).setY(0).normalize();
+  if (Math.random() < 0.5) tmpB.negate();
+  tmpA.copy(frateCenter); tmpA.y += rnd(-0.4, 0.45); tmpA.addScaledVector(basisZ.setY(0).normalize(), rnd(-0.25, 0.25));
+  if (kind === 'donkey') startAnimal(animals[0], tmpA, tmpB, -3.4, 0);
+  else if (kind === 'ox') startAnimal(animals[1], tmpA, tmpB, -3.4, 0);
+  else { const n = Math.random() < 0.5 ? 2 : 3; for (let i = 0; i < n; i++) startAnimal(animals[2 + i], tmpA, tmpB, -3.4 - i * rnd(0.42, 0.6), rnd(-0.08, 0.08)); }
+}
+function updateAnimals(dt, T) {
+  if (state.playing && !animals.some(a => a.active) && T > nextPassage) {
+    // donkey, sheep, ox in turn at first, then at random
+    spawnPassage(passageCount < 3 ? ['donkey', 'sheep', 'ox'][passageCount] : ['donkey', 'donkey', 'sheep', 'sheep', 'ox'][Math.floor(Math.random() * 5)]);
+    passageCount++;
+  }
+  for (const d of animals) {
+    if (!d.active) continue;
+    const ud = d.mesh.userData, gait = d.gait, isUni = d.uni >= 0;
+    if (isUni) d.uni += dt; if (d.caught >= 0) d.caught += dt;
+    // once a unicorn, he leaves slowly, climbing a little
+    d.s += dt * (isUni ? 0.32 : gait.speed); d.phase += dt * (isUni ? 7 : gait.rate);
+    const joy = d.caught >= 0 && d.caught < 0.9 ? Math.sin(d.caught / 0.9 * Math.PI) * 0.16 : 0;
+    const hop = Math.abs(Math.sin(d.phase * 0.5)) * gait.hop, rise = isUni ? Math.min(0.022 * d.uni * d.uni, 0.2 * d.uni) : 0;
+    d.pos.copy(d.origin).addScaledVector(d.dir, d.s); d.pos.y += d.dy + hop + rise + joy;
+    d.mesh.position.copy(d.pos);
+    basisX.copy(d.dir); basisZ.crossVectors(basisX, UP);
+    lookM.makeBasis(basisX, UP, basisZ); d.mesh.quaternion.setFromRotationMatrix(lookM);
+    d.mesh.rotateZ(Math.sin(d.phase * 0.5 + 0.6) * (d.type === 'ox' ? 0.03 : 0.1) + (isUni ? Math.min(0.22, d.uni * 0.2) : 0));
+    ud.legs.forEach(({ hip, front, ph }) => { hip.rotation.z = (front ? gait.swing : -gait.swing) * Math.sin(d.phase * 0.5 + ph * (d.type === 'donkey' ? 1.3 : 6.28)) + (front ? 0.12 : -0.08); });
+    ud.neck.rotation.z = Math.sin(d.phase * 0.5) * 0.07; ud.tail.rotation.z = 0.25 + Math.sin(d.phase * 0.5 + 1) * 0.3; ud.ears.rotation.z = 0.12 + Math.sin(d.phase * 0.5 + 2) * 0.14;
+    if (isUni) {
+      const k = smooth(d.uni / 0.7), over = 1 + 0.25 * Math.sin(Math.min(1, d.uni / 0.7) * Math.PI);
+      ud.horn.scale.setScalar(Math.max(0.001, k * over)); ud.ears.scale.setScalar(1 - 0.45 * k);
+      ud.wings.forEach(({ w, sgn }) => { w.scale.setScalar(Math.max(0.001, k * over)); w.rotation.x = sgn * (0.75 + 0.55 * Math.sin(d.uni * 5)); });
+      ud.glow.material.opacity = 0.35 * k + 0.08 * Math.sin(T * 4);
+      d.mesh.scale.setScalar(gait.scale * (1 - smooth((d.uni - 8.5) / 1.5)) + 0.0001);
+      if (Math.random() < dt * 12) burst(tmpA.copy(d.pos).addScaledVector(d.dir, -0.1), 1, .22);
+    } else if (state.playing && d.caught < 0 && d.pos.distanceTo(frateWorld) < 0.3) {
+      if (d.type === 'donkey') {
+        d.uni = 0; state.followT = 0; ud.coat.forEach(m => m.color.setHex(0xffffff));
+        burst(d.pos, 60, 1.4); [0, 2, 4, 7, 9].forEach((n, j) => chime(SCALE[n] * 1.5, j * .07, .1));
+        startSpin(2); state.unicorns++; $('uni').textContent = state.unicorns;
+      } else {
+        // ox and sheep stay what they are: a blessing, a happy jump, and on they go
+        d.caught = 0; burst(d.pos, 22, 0.9); chime(d.type === 'ox' ? 261.63 : 698.46, 0, .13); chime(d.type === 'ox' ? 392 : 880, .09, .1);
+        ud.glow.material.opacity = 0.3; startSpin(1); state.animals++; $('ani').textContent = state.animals;
+      }
+    }
+    if ((!isUni && d.s > 3.6) || d.uni > 10) { d.active = false; d.mesh.visible = false; if (!animals.some(a => a.active)) nextPassage = T + rnd(7, 13); }
+  }
+}
+
+/* ---------- swallows ---------- */
+const swallowGeo = (() => {
+  // half of a swallow seen from above: sickle wing, slim body, long outer tail feather
+  const h = new THREE.Shape();
+  h.moveTo(0, 0.075);
+  h.quadraticCurveTo(0.02, 0.066, 0.021, 0.034);
+  h.quadraticCurveTo(0.1, 0.06, 0.17, -0.05);
+  h.quadraticCurveTo(0.09, 0.0, 0.021, -0.018);
+  h.quadraticCurveTo(0.012, -0.055, 0.02, -0.09);
+  h.quadraticCurveTo(0.03, -0.14, 0.052, -0.2);
+  h.quadraticCurveTo(0.016, -0.13, 0, -0.092);
+  h.lineTo(0, 0.075);
+  const half = new THREE.ShapeGeometry(h, 10); half.rotateX(Math.PI / 2);
+  return { half, body: new THREE.SphereGeometry(1, 12, 8) };
+})();
+function buildSwallow() {
+  const g = new THREE.Group();
+  const back = new THREE.MeshBasicMaterial({ color: 0x14213f, side: THREE.DoubleSide });
+  const cream = new THREE.MeshBasicMaterial({ color: 0xf3ead6 });
+  const rust = new THREE.MeshBasicMaterial({ color: 0xa8401f });
+  const mk = (geo, mat, sx, sy, sz, x, y, z, parent = g) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); parent.add(m); return m; };
+  mk(swallowGeo.body, back, 0.017, 0.012, 0.07, 0, 0.003, -0.005);
+  mk(swallowGeo.body, cream, 0.015, 0.011, 0.055, 0, -0.005, -0.012);
+  mk(swallowGeo.body, rust, 0.011, 0.008, 0.013, 0, -0.004, 0.056);
+  const wr = new THREE.Group(), wl = new THREE.Group();
+  mk(swallowGeo.half, back, 1, 1, 1, 0, 0, 0, wr); mk(swallowGeo.half, back, -1, 1, 1, 0, 0, 0, wl);
+  g.add(wr, wl);
+  const glow = glowSprite(0.3, 0); g.add(glow);
+  g.userData = { wr, wl, back, glow };
+  return g;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+const swallows = [];
+for (let i = 0; i < TOTAL; i++) {
+  const mesh = buildSwallow(); mesh.scale.setScalar(1.0); scene.add(mesh);
+  swallows.push({ mesh, i, pos: new THREE.Vector3(), prev: new THREE.Vector3(), bank: 0, flapT: -1, nextFlap: rnd(3, 14), blessedAt: -1, t: 0, k: null });
+}
+function shuffleFlight(s) {
+  // sum of slow sines with unrelated periods: a path that never repeats and has no corners
+  s.k = { sp: rnd(.6, .95), f: [rnd(.5, .8), rnd(.23, .37), rnd(.41, .62), rnd(.17, .29), rnd(.6, .95), rnd(.3, .45)], p: Array.from({ length: 6 }, () => rnd(0, 6.28)), flapRate: rnd(15, 19) };
+  s.t = rnd(0, 100); s.blessedAt = -1; s.bank = 0;
+  s.mesh.userData.back.color.setHex(0x14213f); s.mesh.userData.glow.material.opacity = 0;
+}
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
+function wildPos(s, t, out) {
+  const { f, p } = s.k;
+  const x = 0.3 + 1.45 * Math.sin(f[0] * t + p[0]) + 0.55 * Math.sin(f[1] * t + p[1]);
+  const z = 0.85 + 0.6 * Math.sin(f[2] * t + p[2]) + 0.3 * Math.sin(f[3] * t + p[3]);
+  let y = 2.12 + 0.3 * Math.sin(f[4] * t + p[4]) + 0.16 * Math.sin(f[5] * t + p[5]);
+  y += Math.max(0, 0.95 - z) * 0.45;                       // climb when passing over the table and the grotto
+  return out.set(x, y, z);
+}
+function ringPos(s, clock, out) {
+  const a = clock * 0.85 + s.i * (Math.PI * 2 / TOTAL);
+  return out.set(GROTTO.x + Math.cos(a) * 0.62, GROTTO.y + 0.07 * Math.sin(clock * 1.3 + s.i * 1.7), GROTTO.z + Math.sin(a) * 0.5);
+}
+const smooth = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+const lookM = new THREE.Matrix4(), upV = new THREE.Vector3();
+function updateSwallow(s, dt, clock) {
+  s.t += dt * s.k.sp;
+  wildPos(s, s.t, tmpA);
+  if (s.blessedAt >= 0) { ringPos(s, clock, tmpB); tmpA.lerp(tmpB, smooth((clock - s.blessedAt) / 3.2)); }
+  s.prev.copy(s.pos); s.pos.copy(tmpA);
+  const vel = tmpC.copy(s.pos).sub(s.prev);
+  if (vel.lengthSq() < 1e-10) return;
+  const m = s.mesh; m.position.copy(s.pos);
+  // heading from the motion itself, banking into the turn
+  const yawNow = Math.atan2(vel.x, vel.z);
+  let dYaw = yawNow - (s.yaw ?? yawNow); dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw)); s.yaw = yawNow;
+  const targetBank = THREE.MathUtils.clamp(-dYaw / Math.max(dt, 1e-3) * 0.55, -1.0, 1.0);
+  s.bank += (targetBank - s.bank) * Math.min(1, dt * 4);
+  tmpB.copy(s.pos).add(vel);
+  lookM.lookAt(tmpB, s.pos, upV.set(0, 1, 0)); m.quaternion.setFromRotationMatrix(lookM);
+  m.rotateZ(s.bank);
+  // they glide with the wings held in a shallow V; once in a long while, a single slow beat
+  let a = 0.14;
+  if (s.flapT < 0 && clock > s.nextFlap) s.flapT = 0;
+  if (s.flapT >= 0) {
+    s.flapT += dt / 0.55; a += Math.sin(s.flapT * Math.PI * 2) * 0.45 * Math.sin(s.flapT * Math.PI);
+    if (s.flapT >= 1) { s.flapT = -1; s.nextFlap = clock + rnd(9, 22); }
+  }
+  m.userData.wr.rotation.z = a; m.userData.wl.rotation.z = -a;
+  if (s.blessedAt >= 0) {
+    const k = smooth((clock - s.blessedAt) / 1.2);
+    m.userData.glow.material.opacity = 0.5 * k + 0.12 * Math.sin(clock * 3 + s.i);
+  }
+}
+
+/* ---------- sparkles ---------- */
+const MAXP = 260;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(MAXP * 3), pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pCol = new Float32Array(MAXP * 3);
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+const sparkles = new THREE.Points(pGeo, new THREE.PointsMaterial({ map: GLOW, size: 0.09, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+sparkles.frustumCulled = false; sparkles.renderOrder = 11; scene.add(sparkles);
+let pNext = 0;
+function burst(at, n, speed) {
+  if (reduceMotion) n = Math.ceil(n / 4);
+  for (let j = 0; j < n; j++) {
+    const i = pNext = (pNext + 1) % MAXP, a = rnd(0, 6.28), b = rnd(-1, 1), r = Math.sqrt(1 - b * b), v = rnd(.3, 1) * speed;
+    pPos.set([at.x, at.y, at.z], i * 3); pVel.set([Math.cos(a) * r * v, b * v + .15, Math.sin(a) * r * v], i * 3); pLife[i] = rnd(.7, 1.3);
+  }
+}
+function updateSparkles(dt) {
+  for (let i = 0; i < MAXP; i++) {
+    if (pLife[i] <= 0) { pCol[i * 3] = pCol[i * 3 + 1] = pCol[i * 3 + 2] = 0; continue; }
+    pLife[i] -= dt; const k = Math.max(0, Math.min(1, pLife[i]));
+    for (let c = 0; c < 3; c++) { pPos[i * 3 + c] += pVel[i * 3 + c] * dt; pVel[i * 3 + c] *= 1 - 1.6 * dt; }
+    pVel[i * 3 + 1] -= 0.25 * dt;
+    pCol[i * 3] = k; pCol[i * 3 + 1] = .85 * k; pCol[i * 3 + 2] = .45 * k;
+  }
+  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+}
+
+/* ---------- star for the finale ---------- */
+const star = new THREE.Group(); star.position.set(GROTTO.x, GROTTO.y + 0.35, GROTTO.z); star.visible = false; scene.add(star);
+star.add(glowSprite(1.5, .9), glowSprite(0.6, 1));
+const ray = glowSprite(1, .8); ray.scale.set(0.12, 2.6, 1); star.add(ray);
+const ray2 = glowSprite(1, .8); ray2.scale.set(2.0, 0.1, 1); star.add(ray2);
+
+/* ---------- sound ---------- */
+let actx = null, muted = false;
+const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760, 2093, 2349.32];
+function chime(freq, when = 0, vol = .16) {
+  if (!actx || muted) return;
+  const t = actx.currentTime + when;
+  for (const [mult, v, d] of [[1, vol, 1.5], [2.01, vol * .35, .9], [3.02, vol * .12, .5]]) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = freq * mult;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .012); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d + .05);
+  }
+}
+
+/* ---------- input: drag to turn around the presepe, wheel or pinch to come closer ---------- */
+const orbit = { az: 0, pol: 1.38, r: 2.7, tAz: 0, tPol: 1.38, tR: 2.7, touched: false, center: new THREE.Vector3(0.3, 1.72, -0.05) };
+const keys = {}, touches = new Map();
+let wantSpin = false, dragMoved = 0, pinch0 = 0, lastTap = { t: 0, x: 0, y: 0 };
+const clampOrbit = () => { orbit.tPol = THREE.MathUtils.clamp(orbit.tPol, 0.2, 1.85); orbit.tR = THREE.MathUtils.clamp(orbit.tR, 0.7, 5.5); };
+canvas.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragMoved = 0; pinch0 = 0;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  canvas.classList.add('drag');
+});
+canvas.addEventListener('pointermove', e => {
+  const t = touches.get(e.pointerId); if (!t) return;
+  const dx = e.clientX - t.x, dy = e.clientY - t.y; t.x = e.clientX; t.y = e.clientY;
+  orbit.touched = true;
+  if (touches.size === 1) {
+    dragMoved += Math.abs(dx) + Math.abs(dy);
+    orbit.tAz -= dx * 0.0055; orbit.tPol -= dy * 0.0045;
+  } else if (touches.size === 2) {
+    const [a, b] = [...touches.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch0) orbit.tR *= pinch0 / d; pinch0 = d; dragMoved = 99;
+  }
+  clampOrbit();
+});
+const release = e => {
+  if (touches.delete(e.pointerId) && touches.size === 0 && dragMoved < 6 && e.type === 'pointerup') {
+    const now = performance.now();
+    if (now - lastTap.t < 380 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) { dashTo(e.clientX, e.clientY); lastTap.t = 0; }
+    else { wantSpin = true; lastTap = { t: now, x: e.clientX, y: e.clientY }; }
+  }
+  pinch0 = 0; if (!touches.size) canvas.classList.remove('drag');
+};
+canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('wheel', e => { e.preventDefault(); orbit.touched = true; orbit.tR *= Math.exp(e.deltaY * 0.0012); clampOrbit(); }, { passive: false });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') { wantSpin = true; e.preventDefault(); }
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+/* a double click sends Francesco fast to that spot; if an animal or a swallow is under the pointer he chases it */
+const pickRay = new THREE.Vector3(), toObj = new THREE.Vector3();
+function dashTo(cx, cy) {
+  pickRay.set((cx / innerWidth) * 2 - 1, -((cy / innerHeight) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
+  let best = null, bestAngle = 0.13;
+  const consider = (ent, ok) => { if (!ok) return; const a = toObj.copy(ent.pos).sub(camera.position).angleTo(pickRay); if (a < bestAngle) { bestAngle = a; best = ent; } };
+  animals.forEach(a => consider(a, a.active && a.uni < 0 && a.caught < 0));
+  swallows.forEach(sw => consider(sw, sw.blessedAt < 0));
+  dashTrack = best;
+  dashPoint.copy(camera.position).addScaledVector(pickRay, THREE.MathUtils.clamp(camera.position.distanceTo(frateCenter), 0.6, 3.2));
+  state.dashT = 0;
+}
+
+/* ---------- game state ---------- */
+const state = { playing: false, done: false, count: 0, unicorns: 0, animals: 0, followT: -1, dashT: -1, time: 0, clock: 0, spinT: -1, spinTurns: 1, nextIdleSpin: 6, hintShown: 0 };
+const frateVel = new THREE.Vector3(), frateWorld = new THREE.Vector3(0.3, 1.95, 1.4), frateCenter = new THREE.Vector3(0.3, 1.95, 1.4), frateGoal = new THREE.Vector3(), camFwd = new THREE.Vector3(), dashPoint = new THREE.Vector3(), lookAt = new THREE.Vector3(); let frateYaw = 0, eight = 0, eightAmp = 1, dashTrack = null;
+const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function reset() {
+  swallows.forEach(s => { shuffleFlight(s); wildPos(s, s.t, s.pos); s.prev.copy(s.pos); s.yaw = undefined; });
+  Object.assign(state, { done: false, count: 0, unicorns: 0, animals: 0, followT: -1, dashT: -1, time: 0, spinT: -1, nextIdleSpin: state.clock + 5 });
+  animals.forEach(a => { a.active = false; a.mesh.visible = false; }); nextPassage = state.clock + 8; passageCount = 0; $('uni').textContent = '0'; $('ani').textContent = '0';
+  star.visible = false; $('count').textContent = '0'; $('time').textContent = '0:00'; $('end').hidden = true;
+}
+function startSpin(turns) { if (state.spinT < 0) { state.spinT = 0; state.spinTurns = turns; } }
+function bless(s) {
+  s.blessedAt = state.clock; s.mesh.userData.back.color.setHex(0xb8862a);
+  burst(s.pos, 26, 1.1); chime(SCALE[state.count % SCALE.length]);
+  state.count++; $('count').textContent = state.count;
+  startSpin(1);
+  if (state.count === TOTAL) finish();
+}
+function finish() {
+  state.done = true; star.visible = true; star.scale.setScalar(0.01);
+  [0, 2, 4, 5, 7, 9, 11].forEach((n, j) => chime(SCALE[n], .35 + j * .13, .13));
+  let best = null;
+  try { best = parseFloat(localStorage.getItem('francesco-best')); if (!(best > 0) || state.time < best) { localStorage.setItem('francesco-best', String(state.time)); } } catch (e) { best = null; }
+  $('endtime').textContent = fmt(state.time);
+  $('best').textContent = best > 0 ? (state.time < best ? ' · nuovo record!' : ` · record ${fmt(best)}`) : '';
+  setTimeout(() => { if (state.done) $('end').hidden = false; }, 4200);
+}
+
+/* ---------- per-frame update ---------- */
+const ndcA = new THREE.Vector3(), ndcB = new THREE.Vector3(), camQ = new THREE.Quaternion();
+function update(dt) {
+  state.clock += dt; const T = state.clock;
+  if (state.playing && !state.done) { state.time += dt; $('time').textContent = fmt(state.time); }
+
+  // camera: turns around the presepe under the mouse; before the first touch it sways a little by itself
+  const kx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), ky = (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
+  if (kx || ky) { orbit.touched = true; orbit.tAz += kx * dt * 1.2; orbit.tPol -= ky * dt * 0.8; clampOrbit(); }
+  if (!orbit.touched && !reduceMotion) orbit.tAz = 0.3 * Math.sin(T * 0.11);
+  const ease = 1 - Math.exp(-dt * 7);
+  orbit.az += (orbit.tAz - orbit.az) * ease; orbit.pol += (orbit.tPol - orbit.pol) * ease; orbit.r += (orbit.tR - orbit.r) * ease;
+  const sp = Math.sin(orbit.pol);
+  camera.position.set(orbit.center.x + orbit.r * sp * Math.sin(orbit.az), Math.max(0.3, orbit.center.y + orbit.r * Math.cos(orbit.pol)), orbit.center.z + orbit.r * sp * Math.cos(orbit.az));
+  // after a transformation the view turns to accompany the unicorn for a few seconds, then comes back
+  lookAt.copy(orbit.center);
+  if (state.followT >= 0) {
+    state.followT += dt;
+    const w = smooth(state.followT / 1.0) * (1 - smooth((state.followT - 5.5) / 2));
+    if (donkey.active && donkey.uni >= 0) lookAt.lerp(donkey.pos, 0.9 * w);
+    if (state.followT > 7.5) state.followT = -1;
+  }
+  camera.lookAt(lookAt);
+  camera.updateMatrixWorld();
+
+  // Francesco loosely follows the view: the centre of his flight drifts, without hurry, toward a spot ahead of the lens,
+  // and around that centre he draws a slow figure of eight. A double click makes him dash to the chosen spot.
+  camera.getWorldDirection(camFwd);
+  let dashing = state.dashT >= 0;
+  if (dashing) {
+    state.dashT += dt;
+    const lost = dashTrack && (dashTrack.blessedAt >= 0 || dashTrack.active === false || dashTrack.caught >= 0 || dashTrack.uni >= 0);
+    if (dashTrack && !lost) dashPoint.copy(dashTrack.pos);
+    if (lost) { dashTrack = null; state.dashT = Math.max(state.dashT, 2.4); }
+    if (state.dashT > 3) { state.dashT = -1; dashing = false; }
+  }
+  if (dashing) frateGoal.copy(dashPoint);
+  else { frateGoal.copy(camera.position).addScaledVector(camFwd, Math.min(1.25, orbit.r * 0.5)); frateGoal.y += 0.03; }
+  tmpA.copy(frateGoal).sub(frateCenter).multiplyScalar(dashing ? 7 : 1.1);
+  const MAXV = dashing ? 3.4 : 0.5; if (tmpA.length() > MAXV) tmpA.setLength(MAXV);
+  frateVel.lerp(tmpA, 1 - Math.exp(-dt * (dashing ? 9 : 1.6)));
+  frateCenter.addScaledVector(frateVel, dt);
+  const wantYaw = Math.atan2(camera.position.x - frateCenter.x, camera.position.z - frateCenter.z);
+  frateYaw += Math.atan2(Math.sin(wantYaw - frateYaw), Math.cos(wantYaw - frateYaw)) * (1 - Math.exp(-dt * 2.2));
+  eightAmp += ((dashing ? 0.06 : 1) - eightAmp) * (1 - Math.exp(-dt * (dashing ? 8 : 1.2)));   // the eight closes while he dashes
+  eight += dt * 0.62;
+  const ex = 0.44 * eightAmp * Math.sin(eight), ey = 0.15 * eightAmp * Math.sin(2 * eight);
+  const rush = frateVel.x * Math.cos(frateYaw) - frateVel.z * Math.sin(frateYaw);
+  const heading = THREE.MathUtils.clamp(Math.cos(eight) * eightAmp + rush * 0.6, -1.25, 1.25);
+  frateWorld.set(frateCenter.x + Math.cos(frateYaw) * ex, frateCenter.y + ey, frateCenter.z - Math.sin(frateYaw) * ex);
+  frate.position.copy(frateWorld);
+  frate.rotation.set(0, frateYaw, 0);
+  if (dashing && Math.random() < dt * 25) burst(frateWorld, 1, .15);
+
+  // pirouette: now and then by himself, on a click, and at every blessing
+  if (wantSpin) { startSpin(1); wantSpin = false; }
+  if (state.spinT < 0 && T > state.nextIdleSpin) startSpin(Math.random() < .3 ? 2 : 1);
+  let spinAngle = 0, lift = 0, armUp = 0;
+  if (state.spinT >= 0) {
+    const dur = 0.95 * state.spinTurns + 0.25; state.spinT += dt;
+    const u = Math.min(1, state.spinT / dur), e = u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    spinAngle = e * Math.PI * 2 * state.spinTurns; lift = Math.sin(u * Math.PI) * 0.16; armUp = Math.sin(u * Math.PI) * 0.3;
+    if (Math.random() < dt * 30) burst(tmpA.copy(frateWorld).add(tmpB.set(rnd(-.08, .08), rnd(-.1, .08), rnd(-.06, .06))), 1, .2);
+    if (u >= 1) { state.spinT = -1; state.nextIdleSpin = T + rnd(6, 12); }
+  }
+  // he flies leaning well over, head first along the eight
+  frateBody.rotation.set(0, spinAngle, -0.95 * heading * (1 - 0.6 * Math.sin(Math.min(1, Math.max(0, state.spinT)) * Math.PI)));
+  frateBody.position.y = lift;
+  const ud = frateBody.userData;
+  ud.arms.forEach(({ p, s }) => { p.rotation.z = s * (0.03 * Math.sin(T * 1.4) + armUp); });
+  ud.cord.rotation.z = 0.95 * heading * 0.8 + 0.07 * Math.sin(T * 1.9);
+
+  // swallows, and the blessing when Francesco comes close on screen
+  ndcA.copy(frateWorld).project(camera);
+  const reach = state.spinT >= 0 ? 0.28 : 0.17;   // how close, in the scene, a swallow must pass
+  for (const s of swallows) {
+    updateSwallow(s, dt, T);
+    if (!state.playing || state.done || s.blessedAt >= 0) continue;
+    if (s.pos.distanceTo(frateWorld) < reach) bless(s);
+  }
+  updateAnimals(dt, T);
+  updateSparkles(dt);
+  if (star.visible) {
+    const k = Math.min(1, star.scale.x + dt * 0.5); star.scale.setScalar(k);
+    ray.material.rotation = T * 0.2; ray2.material.rotation = T * 0.2;
+    star.children[0].material.opacity = 0.75 + 0.15 * Math.sin(T * 3);
+  }
+  if (state.playing && !state.hintShown && state.time > 14) { state.hintShown = 1; $('hint').style.opacity = 0; }
+}
+
+/* ---------- loop with a gentle quality fallback on slow machines ---------- */
+let last = performance.now(), slow = 0, frames = 0;
+function frame(now) {
+  const raw = (now - last) / 1000; last = now;
+  update(Math.min(raw, 0.05));
+  renderer.render(scene, camera);
+  if (++frames > 90) {
+    slow = raw > 0.045 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 50 && pixelRatio > 0.6) { pixelRatio = Math.max(0.6, pixelRatio * 0.75); renderer.setPixelRatio(pixelRatio); resize(); slow = 0; }
+  }
+}
+window.__game = { camera, update, render: () => renderer.render(scene, camera), state, swallows, orbit, frateWorld, frateCenter, donkey, animals, spawnPassage, dashTo, canvas, startSpin };
+
+/* ---------- load the presepe ---------- */
+/* The scan sits beside this page as presepe.spz. */
+const SCAN_URL = './presepe.spz';
+async function loadScan() {
+  const res = await fetch(SCAN_URL);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || 30056990;
+  const reader = res.body.getReader(); const chunks = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    chunks.push(value); got += value.length;
+    $('barfill').style.width = Math.min(92, got / total * 92) + '%';
+  }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  $('loadmsg').textContent = 'Compongo la scena…';
+  const mesh = new SplatMesh({ fileBytes: bytes, fileName: 'presepe.spz' });
+  world.add(mesh);
+  await mesh.initialized;
+}
+reset();
+loadScan().then(() => {
+  $('barfill').style.width = '100%'; $('loadmsg').textContent = 'Pronto.'; $('go').disabled = false;
+  window.__ready = true;
+  if (!window.__manual) renderer.setAnimationLoop(frame);
+}).catch(err => {
+  console.error(err); window.__err = String(err);
+  $('loadmsg').textContent = 'Non riesco a caricare il presepe: ' + (err && err.message || err);
+});
+
+$('go').addEventListener('click', () => {
+  try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+  $('start').hidden = true; $('hud').hidden = false; $('hint').hidden = false;
+  reset(); state.playing = true; chime(SCALE[0], 0, .1);
+});
+$('replay').addEventListener('click', () => { reset(); state.playing = true; });
+$('again').addEventListener('click', () => { reset(); state.playing = true; });
+$('mute').addEventListener('click', () => {
+  muted = !muted; $('mute').textContent = muted ? '×' : '♪'; $('mute').setAttribute('aria-label', muted ? 'Suono spento' : 'Suono acceso'); $('mute').style.opacity = muted ? .55 : 1;
+});
+</script>
+</body>
+</html>
