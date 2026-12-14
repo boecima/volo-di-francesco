@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Il presepe in 3D</title>
+<meta name="claude:search" content="Vista 3D leggera di un presepe francescano ricostruito come gaussian splat, pensata per il telefono. Si gira con un dito, ci si avvicina con due, oppure si lascia partire un volo automatico che passa davanti alla grotta, al libro e al disco del Tau. Scena fotografica navigabile, splat viewer, nativity scene.">
+<style>
+:root{--ink:#fff7e6;--gold:#f2c14e;--shade:rgba(24,16,8,.66);--line:rgba(242,193,78,.45)}
+html,body{margin:0;height:100%;background:#120d08;color:var(--ink);overflow:hidden;overscroll-behavior:none;
+  font-family:Georgia,"Times New Roman",serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+button{font:inherit;color:inherit;cursor:pointer}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<style>
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;justify-content:center;align-items:center;
+  padding:12px 12px calc(14px + env(safe-area-inset-bottom,0px));pointer-events:none}
+#bar button{pointer-events:auto;background:var(--shade);border:1px solid var(--line);border-radius:999px;min-height:48px;
+  padding:0 22px;font-size:18px;font-weight:700;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#bar button.on{background:var(--gold);color:#2a1a08;border-color:var(--gold)}
+#hint{position:fixed;left:0;right:0;top:0;text-align:center;font-size:16px;font-style:italic;pointer-events:none;
+  padding:calc(12px + env(safe-area-inset-top,0px)) 16px 0;text-shadow:0 1px 6px #000,0 0 2px #000;transition:opacity 1.2s}
+</style>
+<div id="hint" hidden>Un dito per girare · due dita per avvicinarti e spostarti</div>
+<div id="bar" hidden>
+  <button id="fly" class="on" aria-pressed="true">Ferma il volo</button>
+  <button id="home">Vista iniziale</button>
+</div>
+
+<style>
+#veil{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:#120d08;transition:opacity .7s}
+#veil .card{max-width:420px;width:100%;text-align:center}
+#veil h1{margin:0 0 6px;font-size:32px;color:var(--gold)}
+#veil p{font-size:18px;line-height:1.35;margin:8px 0;opacity:.92}
+.track{height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden;margin:20px 0 8px}
+.track i{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+#msg{font-size:16px;opacity:.85;min-height:1.3em}
+</style>
+<div id="veil">
+  <div class="card">
+    <h1>Il presepe in 3D</h1>
+    <p>Una scansione del presepe da guardare girandoci intorno.</p>
+    <div class="track"><i id="fill"></i></div>
+    <div id="msg">Carico il presepe…</div>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/postprocessing/Pass.js":"../vendor/Pass.js","@sparkjsdev/spark":"../vendor/spark.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { SplatMesh, SparkRenderer } from '@sparkjsdev/spark';
+
+const $ = id => document.getElementById(id);
+const SCAN_URL = './presepe-leggero.spz';
+const SCAN_BYTES = 9482182;
+const phone = matchMedia('(pointer:coarse)').matches;
+const reduceMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ---------- renderer: kept cheap so that modest phones can draw it ---------- */
+const canvas = $('c');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); }
+catch (e) { $('msg').textContent = 'Questo browser non riesce ad avviare la grafica 3D.'; throw e; }
+let pixelRatio = Math.min(window.devicePixelRatio || 1, phone ? 1.25 : 1.5);
+renderer.setPixelRatio(pixelRatio);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x120d08);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.05, 60);
+scene.add(new SparkRenderer({ renderer, maxStdDev: phone ? Math.sqrt(5) : Math.sqrt(8), maxPixelRadius: phone ? 256 : 512 }));
+
+/* the scan is turned so that the table sits at the origin: x along the table, z toward the viewer, floor at y = 0 */
+const SCAN = { cx: 5.75, cz: 4.15, floor: 0.25, ang: Math.atan2(-0.78, 0.62) };
+const world = new THREE.Group();
+world.rotation.y = SCAN.ang;
+world.position.copy(new THREE.Vector3(-SCAN.cx, 0, -SCAN.cz).applyAxisAngle(new THREE.Vector3(0, 1, 0), SCAN.ang));
+world.position.y = -SCAN.floor;
+scene.add(world);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const half = Math.tan(THREE.MathUtils.degToRad(38));                 // on a tall screen, widen so the table still fits
+  camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(half / camera.aspect)), 52, 92);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- view: a point to look at, and the angle and distance to look from ---------- */
+const HOME = { x: 0.3, y: 1.65, z: 0, az: 0, pol: 1.36, r: 2.7 };
+const LIMIT = { az: 1.15, polMin: 0.7, polMax: 1.5, rMin: 0.8, rMax: 3.3, x: [-1.3, 1.9], y: [1.05, 2.3], z: [-0.7, 0.7] };
+const view = { ...HOME }, goal = { ...HOME };
+const clamp = THREE.MathUtils.clamp;
+function clampGoal() {
+  goal.az = clamp(goal.az, -LIMIT.az, LIMIT.az); goal.pol = clamp(goal.pol, LIMIT.polMin, LIMIT.polMax); goal.r = clamp(goal.r, LIMIT.rMin, LIMIT.rMax);
+  goal.x = clamp(goal.x, ...LIMIT.x); goal.y = clamp(goal.y, ...LIMIT.y); goal.z = clamp(goal.z, ...LIMIT.z);
+}
+const right = new THREE.Vector3(), up = new THREE.Vector3();
+function placeCamera() {
+  const sp = Math.sin(view.pol);
+  camera.position.set(view.x + view.r * sp * Math.sin(view.az), Math.max(0.35, view.y + view.r * Math.cos(view.pol)), view.z + view.r * sp * Math.cos(view.az));
+  camera.lookAt(view.x, view.y, view.z);
+}
+
+/* ---------- the flight: a slow closed tour past the things worth seeing ---------- */
+const STOPS = [
+  [0.3, 1.65, 0.0, 0.0, 1.36, 2.7],      // the whole table
+  [0.0, 1.6, 0.0, -0.55, 1.25, 2.3],     // round to the left
+  [-0.75, 1.5, -0.1, -0.25, 1.12, 1.25], // the basilica and the Tau disc
+  [-0.15, 1.3, 0.25, 0.05, 0.95, 1.05],  // the open book
+  [1.0, 1.5, -0.15, 0.1, 1.3, 1.1],      // into the grotto
+  [1.0, 1.55, -0.15, 0.62, 1.24, 1.35],  // the grotto from the right
+  [0.5, 1.7, 0.0, 0.45, 1.08, 2.4]       // up and back
+];
+const tourA = new THREE.CatmullRomCurve3(STOPS.map(s => new THREE.Vector3(s[0], s[1], s[2])), true, 'catmullrom', 0.5);
+const tourB = new THREE.CatmullRomCurve3(STOPS.map(s => new THREE.Vector3(s[3], s[4], s[5])), true, 'catmullrom', 0.5);
+const TOUR_SECONDS = 56, pa = new THREE.Vector3(), pb = new THREE.Vector3();
+let flying = !reduceMotion, tourT = 0, blend = 1;
+function setFlying(on) {
+  flying = on; if (on) blend = 0;
+  $('fly').textContent = on ? 'Ferma il volo' : 'Volo'; $('fly').classList.toggle('on', on); $('fly').setAttribute('aria-pressed', on);
+}
+
+/* ---------- touch and mouse ---------- */
+const touches = new Map(); let pinch = 0, mid = null, lastTap = 0, moved = 0;
+function grab() { if (flying) { setFlying(false); Object.assign(goal, view); } }
+canvas.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); pinch = 0; mid = null; moved = 0;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  grab();
+});
+canvas.addEventListener('pointermove', e => {
+  const t = touches.get(e.pointerId); if (!t) return;
+  const dx = e.clientX - t.x, dy = e.clientY - t.y; t.x = e.clientX; t.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+  if (touches.size === 1) { goal.az -= dx * 0.006; goal.pol -= dy * 0.005; }
+  else if (touches.size === 2) {
+    const [a, b] = [...touches.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (pinch) goal.r *= pinch / d;
+    if (mid) {                                              // two fingers dragged together slide the view sideways and up
+      const k = goal.r * 0.0016; right.setFromMatrixColumn(camera.matrixWorld, 0); up.setFromMatrixColumn(camera.matrixWorld, 1);
+      goal.x -= (right.x * (m.x - mid.x) - up.x * (m.y - mid.y)) * k; goal.y -= (right.y * (m.x - mid.x) - up.y * (m.y - mid.y)) * k; goal.z -= (right.z * (m.x - mid.x) - up.z * (m.y - mid.y)) * k;
+    }
+    pinch = d; mid = m;
+  }
+  clampGoal();
+});
+const release = e => {
+  if (!touches.delete(e.pointerId)) return; pinch = 0; mid = null;
+  if (!touches.size && moved < 8 && e.type === 'pointerup') {
+    const now = performance.now();
+    if (now - lastTap < 350) { goal.r = goal.r > 1.6 ? 1.2 : HOME.r; clampGoal(); lastTap = 0; } else lastTap = now;   // double tap: closer / back
+  }
+};
+canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('wheel', e => { e.preventDefault(); grab(); goal.r *= Math.exp(e.deltaY * 0.0012); clampGoal(); }, { passive: false });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+$('fly').addEventListener('click', () => setFlying(!flying));
+$('home').addEventListener('click', () => { setFlying(false); Object.assign(goal, HOME); });
+
+/* ---------- frame loop, with resolution that steps down if the phone struggles ---------- */
+let last = performance.now(), slow = 0, frames = 0;
+function update(dt) {
+  if (flying) {
+    tourT = (tourT + dt / TOUR_SECONDS) % 1; blend = Math.min(1, blend + dt / 2.5);
+    tourA.getPoint(tourT, pa); tourB.getPoint(tourT, pb);
+    Object.assign(goal, { x: pa.x, y: pa.y, z: pa.z, az: pb.x, pol: pb.y, r: pb.z });
+  }
+  const k = 1 - Math.exp(-dt * (flying ? 1.2 + 6.8 * blend * blend : 8));
+  for (const key in goal) view[key] += (goal[key] - view[key]) * k;
+  placeCamera();
+}
+function frame(now) {
+  const raw = (now - last) / 1000; last = now;
+  update(Math.min(raw, 0.05));
+  renderer.render(scene, camera);
+  if (++frames > 60) {
+    slow = raw > 0.05 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 40 && pixelRatio > 0.55) { pixelRatio = Math.max(0.55, pixelRatio * 0.78); renderer.setPixelRatio(pixelRatio); resize(); slow = 0; }
+  }
+}
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); renderer.setAnimationLoop(null);
+  $('veil').hidden = false; $('veil').style.opacity = 1; $('msg').textContent = 'Il telefono ha chiuso la grafica 3D: ricarica la pagina.';
+});
+window.__view = { update, render: () => renderer.render(scene, camera), view, goal, setFlying, seek: t => { tourT = t; blend = 1; } };
+
+/* ---------- load ---------- */
+function unzipStored(b) {             // the scan may arrive inside a plain zip archive
+  if (!(b[0] === 0x50 && b[1] === 0x4b)) return b;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (dv.getUint16(8, true) !== 0) throw new Error('archivio non leggibile');
+  const start = 30 + dv.getUint16(26, true) + dv.getUint16(28, true);
+  return b.subarray(start, start + dv.getUint32(18, true));
+}
+async function load() {
+  const res = await fetch(SCAN_URL);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || SCAN_BYTES;
+  const reader = res.body.getReader(); const chunks = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    chunks.push(value); got += value.length;
+    $('fill').style.width = Math.min(92, got / total * 92) + '%';
+    $('msg').textContent = `Carico il presepe… ${(got / 1048576).toFixed(1)} MB`;
+  }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  $('msg').textContent = 'Compongo la scena…';
+  const mesh = new SplatMesh({ fileBytes: unzipStored(bytes), fileName: 'presepe.spz' });
+  world.add(mesh);
+  await mesh.initialized;
+}
+placeCamera();
+load().then(() => {
+  $('fill').style.width = '100%';
+  $('veil').style.opacity = 0; setTimeout(() => { $('veil').hidden = true; }, 750);
+  $('bar').hidden = false; $('hint').hidden = false; setTimeout(() => { $('hint').style.opacity = 0; }, 9000);
+  setFlying(flying); blend = 1;
+  window.__ready = true;
+  if (!window.__manual) renderer.setAnimationLoop(frame);
+}).catch(err => {
+  console.error(err); window.__err = String(err);
+  $('msg').textContent = 'Non riesco a caricare il presepe: ' + (err && err.message || err);
+});
+</script>
+</body>
+</html>
